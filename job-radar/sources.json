@@ -1,0 +1,77 @@
+[
+  {
+    "company": "Razorpay",
+    "type": "greenhouse",
+    "slug": "razorpaysoftwareprivatelimited"
+  },
+  {
+    "company": "Groww",
+    "type": "greenhouse",
+    "slug": "growwreferrals"
+  },
+  {
+    "company": "Stripe",
+    "type": "greenhouse",
+    "slug": "stripe"
+  },
+  {
+    "company": "Databricks",
+    "type": "greenhouse",
+    "slug": "databricks"
+  },
+  {
+    "company": "Cloudflare",
+    "type": "greenhouse",
+    "slug": "cloudflare"
+  },
+  {
+    "company": "HackerRank",
+    "type": "greenhouse",
+    "slug": "hackerrank"
+  },
+  {
+    "company": "InMobi",
+    "type": "greenhouse",
+    "slug": "inmobi"
+  },
+  {
+    "company": "Glance",
+    "type": "greenhouse",
+    "slug": "glance"
+  },
+  {
+    "company": "CloudSEK",
+    "type": "greenhouse",
+    "slug": "cloudsek"
+  },
+  {
+    "company": "Enterpret",
+    "type": "greenhouse",
+    "slug": "enterpret"
+  },
+  {
+    "company": "CommerceIQ",
+    "type": "greenhouse",
+    "slug": "commerceiq"
+  },
+  {
+    "company": "Sumo Logic",
+    "type": "greenhouse",
+    "slug": "sumologic"
+  },
+  {
+    "company": "Couchbase",
+    "type": "greenhouse",
+    "slug": "couchbaseinc"
+  },
+  {
+    "company": "Zenoti",
+    "type": "greenhouse",
+    "slug": "zenoti"
+  },
+  {
+    "company": "AlphaSense",
+    "type": "greenhouse",
+    "slug": "alphasenseindia"
+  }
+]
