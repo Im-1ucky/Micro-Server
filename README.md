@@ -9,5 +9,5 @@ Workstation (Arch Linux) ──┐
                            ├── Tailscale (WireGuard mesh) ── Headless ARM Node (693 MiB RAM)
 Phone (Termius / SSH)    ──┘                                     ├── OpenSSH (key-only)
                                                                  ├── crond + flock wrapper
-                                                                 ├── job-radar (Go + SQLite) → Telegram Bot API
+                                                                 ├── radar (Go + SQLite) → Telegram Bot API
                                                                  └── Lightweight web hosting (reverse tunnel)

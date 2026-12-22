@@ -146,7 +146,7 @@ func doGet(client *http.Client, url string) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "job-radar/1.0")
+	req.Header.Set("User-Agent", "radar/1.0")
 	return client.Do(req)
 }
 

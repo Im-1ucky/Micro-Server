@@ -1,4 +1,4 @@
 .env
 *.db
 *.log
-job-radar/job-radar
+radar/radar

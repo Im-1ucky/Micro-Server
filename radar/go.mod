@@ -1,4 +1,4 @@
-module job-radar
+module radar
 
 go 1.27.4
 
