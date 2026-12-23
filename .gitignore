@@ -2,3 +2,5 @@
 *.db
 *.log
 radar/radar
+radar/radar-listener
+radar/offset.txt
