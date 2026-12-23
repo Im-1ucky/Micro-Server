@@ -9,4 +9,4 @@ else
   export INCLUDE_FOREIGN=false
 fi
 
-flock -n /tmp/radar.lock ./radar 2>&1 | tee -a radar.log
+flock -n $TMPDIR/radar.lock ./radar 2>&1 | tee -a radar.log
