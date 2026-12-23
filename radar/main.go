@@ -5,10 +5,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"html"
 	"log"
 	"net/http"
 	"os"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -68,7 +70,21 @@ type remoteOKJob struct {
 	URL      string `json:"url"`
 }
 
+type tgErrorResp struct {
+	OK          bool   `json:"ok"`
+	Description string `json:"description"`
+	Parameters  struct {
+		RetryAfter int `json:"retry_after"`
+	} `json:"parameters"`
+}
+
+type digestChunk struct {
+	text string
+	jobs []Job
+}
+
 var (
+	ist             = time.FixedZone("IST", 5*3600+30*60)
 	includeKeywords = []string{
 		"sde", "sde 1", "sde i", "software engineer", "software development engineer", "software developer",
 		"full stack", "fullstack", "frontend", "react", "backend",
@@ -139,6 +155,110 @@ func matchesFilter(title, location string, includeForeign bool) bool {
 		}
 	}
 	return strings.TrimSpace(l) == "remote" || strings.Contains(l, "remote - india")
+}
+
+func normalizeCity(loc string) string {
+	l := strings.ToLower(loc)
+	switch {
+	case strings.Contains(l, "mumbai"), strings.Contains(l, "navi mumbai"), strings.Contains(l, "thane"):
+		return "Mumbai"
+	case strings.Contains(l, "delhi"), strings.Contains(l, "noida"), strings.Contains(l, "gurgaon"), strings.Contains(l, "gurugram"), strings.Contains(l, "ncr"):
+		return "Delhi NCR"
+	case strings.Contains(l, "bengaluru"), strings.Contains(l, "bangalore"):
+		return "Bengaluru"
+	case strings.Contains(l, "hyderabad"):
+		return "Hyderabad"
+	case strings.Contains(l, "pune"):
+		return "Pune"
+	case strings.Contains(l, "chennai"):
+		return "Chennai"
+	case strings.Contains(l, "remote"):
+		return "Remote"
+	default:
+		trimmed := strings.TrimSpace(loc)
+		if trimmed == "" {
+			return "Other"
+		}
+		first := strings.Split(trimmed, ";")[0]
+		return strings.TrimSpace(first)
+	}
+}
+
+func buildDigestChunks(jobs []Job) []digestChunk {
+	if len(jobs) == 0 {
+		return nil
+	}
+
+	grouped := make(map[string][]Job)
+	for _, j := range jobs {
+		city := normalizeCity(j.Location)
+		grouped[city] = append(grouped[city], j)
+	}
+
+	priority := map[string]int{
+		"Mumbai":    1,
+		"Delhi NCR": 2,
+		"Bengaluru": 3,
+		"Hyderabad": 4,
+		"Pune":      5,
+		"Chennai":   6,
+		"Remote":    7,
+	}
+	cities := make([]string, 0, len(grouped))
+	for c := range grouped {
+		cities = append(cities, c)
+	}
+	sort.Slice(cities, func(i, j int) bool {
+		pi, oki := priority[cities[i]]
+		pj, okj := priority[cities[j]]
+		if oki && okj {
+			return pi < pj
+		}
+		if oki != okj {
+			return oki
+		}
+		return cities[i] < cities[j]
+	})
+
+	stamp := time.Now().In(ist).Format("02 Jan 15:04 IST")
+	var chunks []digestChunk
+	var b strings.Builder
+	var curJobs []Job
+	b.WriteString(fmt.Sprintf("<b>Jobs found: %d</b> | %s\n\n", len(jobs), stamp))
+
+	flush := func() {
+		if len(curJobs) > 0 {
+			chunks = append(chunks, digestChunk{text: b.String(), jobs: curJobs})
+			b.Reset()
+			curJobs = nil
+		}
+	}
+
+	for _, city := range cities {
+		header := fmt.Sprintf("<b>%s</b>\n", html.EscapeString(city))
+		if b.Len()+len(header) > 3500 && len(curJobs) > 0 {
+			flush()
+		}
+		b.WriteString(header)
+
+		for idx, j := range grouped[city] {
+			line := fmt.Sprintf("%d. <a href=\"%s\">%s</a> — %s\n",
+				idx+1,
+				html.EscapeString(j.URL),
+				html.EscapeString(j.Title),
+				html.EscapeString(j.Company),
+			)
+			if b.Len()+len(line) > 3500 && len(curJobs) > 0 {
+				flush()
+				b.WriteString(fmt.Sprintf("<b>%s (cont.)</b>\n", html.EscapeString(city)))
+			}
+			b.WriteString(line)
+			curJobs = append(curJobs, j)
+		}
+		b.WriteString("\n")
+	}
+	flush()
+	return chunks
 }
 
 func doGet(client *http.Client, url string) (*http.Response, error) {
@@ -270,25 +390,49 @@ func fetchRemoteOK(client *http.Client, includeForeign bool) ([]Job, error) {
 	return jobs, nil
 }
 
-func sendTelegram(client *http.Client, token, chatID string, j Job) error {
+func sendTelegramHTML(client *http.Client, token, chatID, text string) error {
 	if token == "" || chatID == "" {
 		return nil
 	}
-	text := fmt.Sprintf("🚀 %s — %s\n📍 %s\n🔗 %s", j.Company, j.Title, j.Location, j.URL)
-	payload, _ := json.Marshal(map[string]string{
-		"chat_id": chatID,
-		"text":    text,
+	payload, _ := json.Marshal(map[string]any{
+		"chat_id":                  chatID,
+		"text":                     text,
+		"parse_mode":               "HTML",
+		"disable_web_page_preview": true,
 	})
 	url := fmt.Sprintf("https://api.telegram.org/bot%s/sendMessage", token)
-	resp, err := client.Post(url, "application/json", bytes.NewReader(payload))
-	if err != nil {
-		return err
+
+	for attempt := 0; attempt < 3; attempt++ {
+		resp, err := client.Post(url, "application/json", bytes.NewReader(payload))
+		if err != nil {
+			if attempt < 2 {
+				time.Sleep(2 * time.Second)
+				continue
+			}
+			return err
+		}
+
+		if resp.StatusCode == http.StatusOK {
+			resp.Body.Close()
+			return nil
+		}
+
+		var errBody tgErrorResp
+		_ = json.NewDecoder(resp.Body).Decode(&errBody)
+		resp.Body.Close()
+
+		if resp.StatusCode == http.StatusTooManyRequests && attempt < 2 {
+			wait := errBody.Parameters.RetryAfter
+			if wait <= 0 {
+				wait = 5
+			}
+			log.Printf("[WARN] telegram 429, retrying in %ds", wait)
+			time.Sleep(time.Duration(wait+1) * time.Second)
+			continue
+		}
+		return fmt.Errorf("telegram http %d: %s", resp.StatusCode, errBody.Description)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("telegram http %d", resp.StatusCode)
-	}
-	return nil
+	return fmt.Errorf("telegram send failed after retries")
 }
 
 func initDB(path string) (*sql.DB, error) {
@@ -307,6 +451,37 @@ func initDB(path string) (*sql.DB, error) {
 		);
 	`)
 	return db, err
+}
+
+func isSeen(db *sql.DB, id string) (bool, error) {
+	var exists int
+	err := db.QueryRow(`SELECT 1 FROM jobs WHERE id = ?`, id).Scan(&exists)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func markSeen(db *sql.DB, jobs []Job) error {
+	if len(jobs) == 0 {
+		return nil
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	stmt, err := tx.Prepare(`INSERT OR IGNORE INTO jobs (id, company, title, location, url) VALUES (?, ?, ?, ?, ?)`)
+	if err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	defer stmt.Close()
+	for _, j := range jobs {
+		if _, err := stmt.Exec(j.ID, j.Company, j.Title, j.Location, j.URL); err != nil {
+			log.Printf("[ERR] insert %s: %v", j.ID, err)
+		}
+	}
+	return tx.Commit()
 }
 
 func main() {
@@ -374,43 +549,45 @@ func main() {
 		close(results)
 	}()
 
-	tx, err := db.Begin()
-	if err != nil {
-		log.Fatalf("begin tx: %v", err)
-	}
-	stmt, err := tx.Prepare(`INSERT OR IGNORE INTO jobs (id, company, title, location, url) VALUES (?, ?, ?, ?, ?)`)
-	if err != nil {
-		log.Fatalf("prepare stmt: %v", err)
-	}
-
+	seenInRun := make(map[string]bool)
 	var newJobs []Job
 	for j := range results {
-		res, err := stmt.Exec(j.ID, j.Company, j.Title, j.Location, j.URL)
-		if err != nil {
-			log.Printf("[ERR] insert %s: %v", j.ID, err)
+		if seenInRun[j.ID] {
 			continue
 		}
-		if rows, _ := res.RowsAffected(); rows > 0 {
+		seenInRun[j.ID] = true
+
+		seen, err := isSeen(db, j.ID)
+		if err != nil {
+			log.Printf("[ERR] check %s: %v", j.ID, err)
+			continue
+		}
+		if !seen {
 			newJobs = append(newJobs, j)
 		}
-	}
-	stmt.Close()
-	if err := tx.Commit(); err != nil {
-		log.Fatalf("commit tx: %v", err)
 	}
 
 	botToken := os.Getenv("TELEGRAM_BOT_TOKEN")
 	chatID := os.Getenv("TELEGRAM_CHAT_ID")
-	for _, j := range newJobs {
-		log.Printf("[NEW] %s | %s (%s)", j.Company, j.Title, j.Location)
-		if err := sendTelegram(client, botToken, chatID, j); err != nil {
-			log.Printf("[ERR] telegram %s: %v", j.ID, err)
+	chunks := buildDigestChunks(newJobs)
+
+	var savedCount int
+	for i, c := range chunks {
+		if err := sendTelegramHTML(client, botToken, chatID, c.text); err != nil {
+			log.Printf("[ERR] telegram digest chunk %d/%d: %v", i+1, len(chunks), err)
+			continue
 		}
-		time.Sleep(500 * time.Millisecond)
+		if err := markSeen(db, c.jobs); err != nil {
+			log.Printf("[ERR] commit chunk %d/%d: %v", i+1, len(chunks), err)
+		}
+		savedCount += len(c.jobs)
+		if i < len(chunks)-1 {
+			time.Sleep(1500 * time.Millisecond)
+		}
 	}
 
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
-	log.Printf("[DONE] %d sources + %d aggregators | foreign=%v | %d new alerts | %.2f MB heap | %s",
-		len(sources), len(aggregators), includeForeign, len(newJobs), float64(m.HeapAlloc)/1024/1024, time.Since(start).Round(time.Millisecond))
+	log.Printf("[DONE] %d sources + %d aggregators | foreign=%v | %d new alerts (%d chunks) | %.2f MB heap | %s",
+		len(sources), len(aggregators), includeForeign, savedCount, len(chunks), float64(m.HeapAlloc)/1024/1024, time.Since(start).Round(time.Millisecond))
 }
